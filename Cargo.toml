@@ -2,6 +2,7 @@
 name = "sscasn-cli"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "CLI to fetch, filter, and export SSCASN formasi data"
 
 [dependencies]

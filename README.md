@@ -4,18 +4,28 @@
 
 Alat ini secara otomatis menyimpan seluruh respons API ke dalam format `JSON`, mengubahnya menjadi file **Microsoft Excel (`.xlsx`)** yang rapi dan bebas duplikat, serta menyediakan perintah cepat di terminal untuk memfilter **Data CPNS 2026**, mencari jabatan berdasarkan jurusan pendidikan, dan melihat statistik rekrutmen CASN.
 
+
 ---
 
 ## 📥 Download Langsung File Excel (Untuk Pengguna Non-Programmer)
+
+**DATA EXCEL DIPERBARUI SEIRING UPDATE FORMASI DI `sscasn.bkn.go.id`**
+
+**DISCLAIMER** untuk tetap melakukan cross-check dengan data yang ada di **`sscasn.bkn.go.id`**
 
 Jika Anda adalah pelamar CASN atau pengguna umum yang **tidak ingin menjalankan kode/program** dan hanya membutuhkan **Data Formasi CPNS 2026** serta PPPK dalam format Excel, silakan unduh atau buka langsung melalui tautan di bawah ini:
 
 * 📊 **[Download Semua Data SSCASN 2026 (formasi.xlsx)](./formasi.xlsx)** — *Berisi seluruh data formasi CPNS dan PPPK yang tersedia.*
 * 🏛️ **[Download Khusus Formasi CPNS 2026 Umum (formasi_CPNS.xlsx)](./formasi_CPNS.xlsx)** — *Data terfilter khusus untuk pengadaan CPNS kategori Umum.*
 * 👩‍🏫 **[Download Khusus Formasi PPPK Guru (formasi_PPPK Guru.xlsx)](./formasi_PPPK%20Guru.xlsx)** — *Data terfilter khusus untuk pengadaan PPPK Guru.*
+* 👩‍🏫 **[Download Data Sesuai Jurusan Pendidikan (jabatan_{strata}_{jurusan}.xlsx)](./jurusan)** — *Data terfilter berdasarkan JURUSAN*
 * 📦 **[Halaman Rilis / Arsip Dataset Terbaru (GitHub Releases)](../../releases)** — *Cek pembaruan berkala file Excel dan JSON di sini.*
 
-> **💡 Cara Mengunduh di GitHub:** Klik salah satu tautan file `.xlsx` di atas, lalu klik tombol **"Download raw file"** (ikon panah ke bawah di pojok kanan atas tampilan file) untuk menyimpannya ke komputer atau HP Anda. File dapat langsung dibuka menggunakan Microsoft Excel, WPS Office, atau Google Sheets.
+* 📩 Request data berdasarkan **jurusan** ke email berikut **nieto.co.id@gmail.com** **GRATIS**
+
+> **💡 Cara Mengunduh di GitHub:** Klik salah satu tautan file `.xlsx` di atas, lalu klik tombol **"Download raw file"** (ikon panah ke bawah di pojok kanan atas tampilan file) untuk menyimpannya ke komputer atau HP Anda. File dapat langsung dibuka menggunakan Microsoft Excel, WPS Office, atau Google Sheets.|
+
+
 
 ---
 
@@ -162,11 +172,13 @@ sscasn-cli jabatan --pendidikan <PENDIDIKAN> [OPSI]
 | Parameter | Singkatan | Wajib? | Default | Deskripsi |
 | :--- | :---: | :---: | :---: | :--- |
 | `--pendidikan` | `-p` | **Ya** | - | Nama jurusan pendidikan (bisa sebagian kata atau nama lengkap). |
+| `--export` | `-e` | Tidak | `false` | Mengekspor seluruh hasil filter (bebas duplikat) ke file Excel baru. |
 | `--cpns-umum` | - | Tidak | `false` | Membatasi hasil hanya untuk formasi **CPNS** dengan kategori **UMUM**. |
 
 **Contoh Penggunaan:**
 ```bash
 sscasn-cli jabatan -p "TEKNIK INDUSTRI"
+sscasn-cli jabatan -p "TEKNIK INDUSTRI" --export
 sscasn-cli jabatan -p "S-1 TEKNIK INDUSTRI" --cpns-umum
 sscasn-cli jabatan --pendidikan EKONOMI
 ```

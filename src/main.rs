@@ -10,6 +10,7 @@ use std::path::Path;
 const API_URL: &str = "https://api-rekrutmen.bkn.go.id/portal/api/spf";
 const JSON_FILE: &str = "formasi.json";
 const XLSX_FILE: &str = "formasi.xlsx";
+const XSLX_JABATAN_FOLDER: &str = "/jurusan";
 
 // ─── CLI ─────────────────────────────────────────────────────────────────────
 
@@ -50,6 +51,10 @@ enum Commands {
 
     /// List nama_jabatan for a given nama_pendidikan
     Jabatan {
+        /// Also write filtered result to jabatan_<pendidikan>.xlsx
+        #[arg(short, long)]
+        export: bool,
+
         /// Education name (partial match, case-insensitive)
         /// Example: "TEKNIK INDUSTRI" or "S-1 TEKNIK INDUSTRI"
         #[arg(short, long)]
@@ -396,9 +401,14 @@ fn truncate(s: &str, max: usize) -> String {
 
 // ─── Jabatan by pendidikan ───────────────────────────────────────────────────
 
-fn list_jabatan(pendidikan: &str, cpns_umum_only: bool) -> Result<()> {
+fn list_jabatan(export: bool, pendidikan: &str, cpns_umum_only: bool) -> Result<()> {
     let data = load_json()?;
     let query = pendidikan.to_lowercase();
+
+    let filtered: Vec<&Formasi> = data
+        .iter()
+        .filter(|f| opt_str(&f.nama_pendidikan).to_lowercase().contains(&query))
+        .collect();
 
     let mut map: HashMap<String, Vec<&Formasi>> = HashMap::new();
 
@@ -472,6 +482,17 @@ fn list_jabatan(pendidikan: &str, cpns_umum_only: bool) -> Result<()> {
         println!();
     }
 
+    if export {
+        let safe_pendidikan: String = pendidikan
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' })
+        .collect();
+        let out = format!("./jurusan/jabatan_{}.xlsx", safe_pendidikan);
+        let owned: Vec<Formasi> = filtered.into_iter().cloned().collect();
+        write_xlsx(&owned, &out)?;
+        println!("{} Exported to {}", "✓".green(), out);
+    }
+
     Ok(())
 }
 
@@ -538,10 +559,10 @@ async fn main() -> Result<()> {
     match cli.command {
         Commands::Fetch { force } => fetch_data(force).await?,
         Commands::Filter { export, limit, jenis_pengadaan } => filter_cpns_umum(&jenis_pengadaan, export, limit)?,
-        Commands::Jabatan {
+        Commands::Jabatan {export,
             pendidikan,
             cpns_umum,
-        } => list_jabatan(&pendidikan, cpns_umum)?,
+        } => list_jabatan( export, &pendidikan, cpns_umum)?,
         Commands::Stats => show_stats()?,
     }
 
