@@ -15,3 +15,8 @@
 # OS-generated files
 .DS_Store
 Thumbs.db
+
+pendidikan.txt
+pendidikan_run.txt
+
+sscasn_jurusan.ps1

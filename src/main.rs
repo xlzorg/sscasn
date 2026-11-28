@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand};
 use colored::Colorize;
 use rust_xlsxwriter::{Format, FormatAlign, Workbook, Worksheet};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -62,6 +62,16 @@ enum Commands {
 
         /// Only show CPNS + UMUM
         #[arg(long)]
+        cpns_umum: bool,
+    },
+
+    /// Export unique nama_pendidikan to a text file
+    Pendidikan {
+        /// Output text file path (default: pendidikan.txt)
+        #[arg(short, long, default_value = "pendidikan.txt")]
+        output: String,
+
+        #[arg{long}]
         cpns_umum: bool,
     },
 
@@ -496,6 +506,49 @@ fn list_jabatan(export: bool, pendidikan: &str, cpns_umum_only: bool) -> Result<
     Ok(())
 }
 
+fn export_pendidikan(output: &str, cpns_umum_only: bool) -> Result<()> {
+    let data = load_json()?;
+    let mut pendidikan_set = BTreeSet::new();
+
+    for f in &data {
+        if cpns_umum_only
+            && !(opt_str(&f.jenis_pengadaan).eq_ignore_ascii_case("CPNS")
+                && opt_str(&f.jenis_formasi).eq_ignore_ascii_case("UMUM"))
+        {
+            continue;
+        }
+
+        let raw_pend = opt_str(&f.nama_pendidikan);
+
+        for item in raw_pend.split(['|', '\n', '\r']) {
+            let normalized = item
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_uppercase();
+
+            if !normalized.is_empty() {
+                pendidikan_set.insert(normalized);
+            }
+        }
+    }
+
+    let lines: Vec<String> = pendidikan_set.into_iter().collect();
+    let total = lines.len();
+
+    fs::write(output, lines.join("\n"))
+        .with_context(|| format!("Failed to write {}", output))?;
+
+    println!(
+        "{} Berhasil menyimpan {} daftar pendidikan unik ke {}",
+        "✓".green(),
+        total,
+        output
+    );
+
+    Ok(())
+}
+
 // ─── Stats ───────────────────────────────────────────────────────────────────
 
 fn show_stats() -> Result<()> {
@@ -563,6 +616,7 @@ async fn main() -> Result<()> {
             pendidikan,
             cpns_umum,
         } => list_jabatan( export, &pendidikan, cpns_umum)?,
+        Commands::Pendidikan { output, cpns_umum } => export_pendidikan(&output, cpns_umum)?,
         Commands::Stats => show_stats()?,
     }
 
