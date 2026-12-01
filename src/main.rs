@@ -1,13 +1,14 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use colored::Colorize;
-use rust_xlsxwriter::{Format, FormatAlign, Workbook, Worksheet};
+use rust_xlsxwriter::{Format, FormatAlign, Workbook};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-const API_URL: &str = "https://api-rekrutmen.bkn.go.id/portal/api/spf";
+const EVENT_URL: &str = "https://api-rekrutmen.bkn.go.id/portal/api/event";
+const SPF_BASE_URL: &str = "https://api-rekrutmen.bkn.go.id/portal/api/spf";
 const JSON_FILE: &str = "formasi.json";
 const XLSX_FILE: &str = "formasi.xlsx";
 const XSLX_JABATAN_FOLDER: &str = "/jurusan";
@@ -34,13 +35,12 @@ enum Commands {
         force: bool,
     },
 
-    /// Filter rows where jenis_pengadaan=CPNS and jenis_formasi=UMUM
+    /// Filter rows by jenis_pengadaan + jenis_formasi=UMUM
     Filter {
-        /// Also write filtered result to formasi_cpns_umum.xlsx
-
         #[arg(short, long)]
         jenis_pengadaan: String,
-        
+
+        /// Also write filtered result to formasi_<jenis>.xlsx
         #[arg(short, long)]
         export: bool,
 
@@ -71,7 +71,7 @@ enum Commands {
         #[arg(short, long, default_value = "pendidikan.txt")]
         output: String,
 
-        #[arg{long}]
+        #[arg(long)]
         cpns_umum: bool,
     },
 
@@ -87,6 +87,20 @@ struct ApiResponse {
     error: Option<bool>,
     message: Option<String>,
     data: Vec<Formasi>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct EventResponse {
+    status: Option<i32>,
+    error: Option<bool>,
+    message: Option<String>,
+    data: Vec<EventItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct EventItem {
+    event_id: String,
+    nama_event: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,47 +184,136 @@ async fn fetch_data(force: bool) -> Result<()> {
         return Ok(());
     }
 
-    println!("{} Downloading from API...", "↓".cyan());
+    println!("{} Fetching event list...", "↓".cyan());
 
     let client = reqwest::Client::builder()
         .user_agent("sscasn-cli/0.1")
         .build()?;
 
-    let resp = client
-        .get(API_URL)
+    // 1. Get all events
+    let event_resp = client
+        .get(EVENT_URL)
         .header("Referer", "https://sscasn.bkn.go.id/")
         .header("Origin", "https://sscasn.bkn.go.id")
         .send()
         .await
-        .context("Network request failed")?;
+        .context("Failed to fetch event list")?;
 
-    if !resp.status().is_success() {
-        bail!("API returned HTTP {}", resp.status());
+    if !event_resp.status().is_success() {
+        bail!("Event API returned HTTP {}", event_resp.status());
     }
 
-    let bytes = resp.bytes().await.context("Failed to read response body")?;
-    println!(
-        "{} Downloaded {:.1} MB",
-        "✓".green(),
-        bytes.len() as f64 / 1_048_576.0
-    );
+    let events: EventResponse = event_resp
+        .json()
+        .await
+        .context("Failed to parse event list JSON")?;
 
-    // Validate JSON before writing
-    let api: ApiResponse =
-        serde_json::from_slice(&bytes).context("API response is not valid JSON")?;
+    if events.data.is_empty() {
+        bail!("Event list is empty – nothing to download");
+    }
+
+    println!(
+        "{} Found {} event(s):",
+        "✓".green(),
+        events.data.len()
+    );
+    for e in &events.data {
+        println!(
+            "   • {}  ({})",
+            e.nama_event.as_deref().unwrap_or("(no name)"),
+            e.event_id
+        );
+    }
+    println!();
+
+    // 2. Fetch SPF for each event sequentially and merge
+    let mut all_formasi: Vec<Formasi> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for (idx, event) in events.data.iter().enumerate() {
+        let url = format!("{}/{}", SPF_BASE_URL, event.event_id);
+        let nama = event.nama_event.as_deref().unwrap_or(&event.event_id);
+
+        println!(
+            "{} [{}/{}] Downloading: {} ...",
+            "↓".cyan(),
+            idx + 1,
+            events.data.len(),
+            nama
+        );
+
+        let resp = client
+            .get(&url)
+            .header("Referer", "https://sscasn.bkn.go.id/")
+            .header("Origin", "https://sscasn.bkn.go.id")
+            .send()
+            .await
+            .with_context(|| format!("Network request failed for event {}", event.event_id))?;
+
+        if !resp.status().is_success() {
+            println!(
+                "{} Skipping event {} – HTTP {}",
+                "⚠".yellow(),
+                nama,
+                resp.status()
+            );
+            continue;
+        }
+
+        let bytes = resp
+            .bytes()
+            .await
+            .with_context(|| format!("Failed to read body for event {}", event.event_id))?;
+
+        total_bytes += bytes.len() as u64;
+
+        let api: ApiResponse = serde_json::from_slice(&bytes).with_context(|| {
+            format!(
+                "API response for event {} is not valid JSON",
+                event.event_id
+            )
+        })?;
+
+        let count = api.data.len();
+        all_formasi.extend(api.data);
+
+        println!(
+            "{} {} → {} records ({:.1} MB so far)",
+            "✓".green(),
+            nama,
+            count,
+            total_bytes as f64 / 1_048_576.0
+        );
+    }
+
+    if all_formasi.is_empty() {
+        bail!("No formasi data downloaded from any event");
+    }
+
+    // Deduplicate by id (keep first)
+    let mut seen = HashSet::new();
+    all_formasi.retain(|f| seen.insert(f.id.clone()));
+
+    let combined = ApiResponse {
+        status: Some(200),
+        error: Some(false),
+        message: Some("success".to_string()),
+        data: all_formasi,
+    };
 
     // Write pretty JSON
-    let pretty = serde_json::to_string_pretty(&api)?;
+    let pretty = serde_json::to_string_pretty(&combined)?;
     fs::write(JSON_FILE, &pretty).context("Failed to write formasi.json")?;
     println!(
-        "{} Saved {} ({} records)",
+        "\n{} Saved {} ({} unique records, {:.1} MB total downloaded)",
         "✓".green(),
         JSON_FILE,
-        api.data.len()
+        combined.data.len(),
+        total_bytes as f64 / 1_048_576.0
     );
 
-    // Write / overwrite XLSX (idempotent – always full replace from source of truth)
-    write_xlsx(&api.data, XLSX_FILE)?;
+    // Write / overwrite XLSX
+    write_xlsx(&combined.data, XLSX_FILE)?;
     println!("{} Wrote {}", "✓".green(), XLSX_FILE);
 
     Ok(())
@@ -357,7 +460,7 @@ fn filter_cpns_umum(jenis: &str, export: bool, limit: usize) -> Result<()> {
         filtered.len(),
         jenis
     );
-    
+
     println!();
 
     // Print table
@@ -464,7 +567,7 @@ fn list_jabatan(export: bool, pendidikan: &str, cpns_umum_only: bool) -> Result<
     for (i, jabatan) in keys.iter().enumerate() {
         let items = &map[jabatan];
         let total_jumlah: i32 = items.iter().filter_map(|f| f.jumlah).sum();
-        let instansi_set: HashSet<_> = items
+        let _instansi_set: HashSet<_> = items
             .iter()
             .filter_map(|f| f.instansi.as_deref())
             .collect();
@@ -494,9 +597,9 @@ fn list_jabatan(export: bool, pendidikan: &str, cpns_umum_only: bool) -> Result<
 
     if export {
         let safe_pendidikan: String = pendidikan
-        .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' })
-        .collect();
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' })
+            .collect();
         let out = format!("./jurusan/jabatan_{}.xlsx", safe_pendidikan);
         let owned: Vec<Formasi> = filtered.into_iter().cloned().collect();
         write_xlsx(&owned, &out)?;
@@ -611,11 +714,16 @@ async fn main() -> Result<()> {
 
     match cli.command {
         Commands::Fetch { force } => fetch_data(force).await?,
-        Commands::Filter { export, limit, jenis_pengadaan } => filter_cpns_umum(&jenis_pengadaan, export, limit)?,
-        Commands::Jabatan {export,
+        Commands::Filter {
+            export,
+            limit,
+            jenis_pengadaan,
+        } => filter_cpns_umum(&jenis_pengadaan, export, limit)?,
+        Commands::Jabatan {
+            export,
             pendidikan,
             cpns_umum,
-        } => list_jabatan( export, &pendidikan, cpns_umum)?,
+        } => list_jabatan(export, &pendidikan, cpns_umum)?,
         Commands::Pendidikan { output, cpns_umum } => export_pendidikan(&output, cpns_umum)?,
         Commands::Stats => show_stats()?,
     }
