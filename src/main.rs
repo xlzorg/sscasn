@@ -518,16 +518,20 @@ fn list_jabatan(export: bool, pendidikan: &str, cpns_umum_only: bool) -> Result<
     let data = load_json()?;
     let query = pendidikan.to_lowercase();
 
-    let filtered: Vec<&Formasi> = data
-        .iter()
-        .filter(|f| opt_str(&f.nama_pendidikan).to_lowercase().contains(&query))
-        .collect();
+        // Helper closure: splits by common delimiters (/, ,, ;) and checks exact match
+    let matches_pendidikan = |nama_pendidikan: &Option<String>| -> bool {
+        opt_str(nama_pendidikan)
+            .split(&['/', '|', ';'][..])
+            .any(|part| part.trim().to_lowercase() == query)
+    };
+
+    let mut filtered: Vec<&Formasi> = Vec::new();
 
     let mut map: HashMap<String, Vec<&Formasi>> = HashMap::new();
 
     for f in &data {
         let pend = opt_str(&f.nama_pendidikan).to_lowercase();
-        if !pend.contains(&query) {
+        if !matches_pendidikan(&f.nama_pendidikan) {
             continue;
         }
         if cpns_umum_only {
@@ -537,6 +541,9 @@ fn list_jabatan(export: bool, pendidikan: &str, cpns_umum_only: bool) -> Result<
                 continue;
             }
         }
+
+        filtered.push(f);
+
         let key = opt_str(&f.nama_jabatan).to_string();
         if key.is_empty() {
             continue;
@@ -558,19 +565,15 @@ fn list_jabatan(export: bool, pendidikan: &str, cpns_umum_only: bool) -> Result<
     keys.sort();
 
     println!(
-        "{} Found {} unique nama_jabatan for pendidikan ~ '{}'\n",
+        "{} Found {} unique nama_jabatan for pendidikan == '{}'\n",
         "✓".green(),
         keys.len(),
         pendidikan
     );
 
-    for (i, jabatan) in keys.iter().enumerate() {
+        for (i, jabatan) in keys.iter().enumerate() {
         let items = &map[jabatan];
         let total_jumlah: i32 = items.iter().filter_map(|f| f.jumlah).sum();
-        let _instansi_set: HashSet<_> = items
-            .iter()
-            .filter_map(|f| f.instansi.as_deref())
-            .collect();
 
         println!(
             "{}. {}  ({} formasi, total kebutuhan: {})",
@@ -579,6 +582,8 @@ fn list_jabatan(export: bool, pendidikan: &str, cpns_umum_only: bool) -> Result<
             items.len(),
             total_jumlah
         );
+
+
 
         // Show distinct instansi + lokasi briefly
         for f in items.iter().take(5) {
